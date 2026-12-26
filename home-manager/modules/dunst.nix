@@ -1,9 +1,4 @@
-{
-  pkgs,
-  config,
-  lib,
-  ...
-}:
+{ palette, ... }:
 {
   services.dunst = {
     enable = true;
@@ -17,10 +12,10 @@
         format = "<b>%a</b>\\n%s\\n%b";
         corner_radius = 0;
         frame_width = 1;
-        frame_color = "#ffffff";
-        separator_color = "#333333";
-        background = "#000000";
-        foreground = "#ffffff";
+        frame_color = "#${palette.deepTeal}";
+        separator_color = "#${palette.deepTeal}";
+        background = "#${palette.background}";
+        foreground = "#${palette.foreground}";
         timeout = 5;
         alignment = "left";
         word_wrap = true;
@@ -31,23 +26,23 @@
       };
 
       urgency_low = {
-        background = "#000000";
-        foreground = "#555555";
-        frame_color = "#333333";
+        background = "#${palette.surface}";
+        foreground = "#${palette.highlight}";
+        frame_color = "#${palette.deepTeal}";
         timeout = 3;
       };
 
       urgency_normal = {
-        background = "#000000";
-        foreground = "#ffffff";
-        frame_color = "#ffffff";
+        background = "#${palette.background}";
+        foreground = "#${palette.foreground}";
+        frame_color = "#${palette.deepTeal}";
         timeout = 5;
       };
 
       urgency_critical = {
-        background = "#000000";
-        foreground = "#ffffff";
-        frame_color = "#ff5555";
+        background = "#${palette.background}";
+        foreground = "#${palette.foreground}";
+        frame_color = "#${palette.teal}";
         timeout = 0;
       };
     };

@@ -1,7 +1,6 @@
 {
   config,
   inputs,
-  lib,
   pkgs,
   ...
 }:
@@ -18,30 +17,18 @@
     loader = {
       systemd-boot.enable = true;
       efi.canTouchEfiVariables = true;
-
     };
     kernelModules = [
       "ideapad_laptop"
-    ];
-    kernelParams = [
-      "nvidia-drm.modeset=1"
-      "nvidia-drm.fbdev=1" # helps with some display issues
-      "nvidia.NVreg_PreserveVideoMemoryAllocations=1" # helps with suspend/resume
-    ];
-  };
-  systemd.services.battery-threshold = {
-    description = "Set battery conservation mode";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "multi-user.target" ];
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      ExecStart = pkgs.writeShellScript "set-conservation-mode" ''
-        echo 1 > /sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode
-      '';
-    };
-  };
+      "legion_laptop"
+      "kvm-intel"
 
+    ];
+
+    extraModprobeConfig = ''
+      options legion_laptop force=1
+    '';
+  };
   networking.hostName = "nixos";
   #Enable OpenGL
   hardware.graphics = {
@@ -53,27 +40,51 @@
   ];
   #nvidia config
   hardware.nvidia = {
-    #Modesetting is required.
+    # Modesetting is required.
     modesetting.enable = true;
+
     powerManagement.enable = true;
-    powerManagement.finegrained = false;
+    powerManagement.finegrained = true; # enables suspending the unused dGPU - only works with offload, not sync
     open = false;
     nvidiaSettings = true;
-    #package
-    package = config.boot.kernelPackages.nvidiaPackages.latest;
-  };
-  #nvidia prime config
-  hardware.nvidia.prime = {
-    sync.enable = true;
-    #Bus ID values
-    intelBusId = "PCI:0:0:2";
-    nvidiaBusId = "PCI:0:1:0";
-  };
 
+    branch = "latest";
+
+    prime = {
+      offload = {
+        enable = true;
+        enableOffloadCmd = true; # gives you the `nvidia-offload` wrapper command
+      };
+
+      # PCI 0000:00:02.0 (Intel) and 0000:01:00.0 (NVIDIA); bus:device:function.
+      intelBusId = "PCI:0:2:0";
+      nvidiaBusId = "PCI:1:0:0";
+    };
+  };
   # Enable networking
-  networking.wireless.iwd.enable = true;
-  networking.wireless.iwd.settings = {
-    General.DisablePowerSave = true;
+  networking.networkmanager = {
+    enable = true;
+    ethernet.macAddress = "permanent";
+    settings.main.no-auto-default = "*";
+
+    ensureProfiles.profiles."enp7s0" = {
+      connection = {
+        id = "enp7s0";
+        type = "ethernet";
+        interface-name = "enp7s0";
+        autoconnect = true;
+      };
+      ethernet = {
+        auto-negotiate = true;
+        cloned-mac-address = "permanent";
+      };
+      ipv4 = {
+        method = "auto";
+      };
+      ipv6 = {
+        method = "disabled";
+      };
+    };
   };
   # Bluetooth
   hardware.bluetooth = {
@@ -81,7 +92,7 @@
     powerOnBoot = false;
     settings = {
       General = {
-        ControllerMode = "bredr"; # Fix frequent Bluetooth audio dropouts
+        ControllerMode = "bredr"; # Intentional audio workaround; disables Bluetooth LE.
         Experimental = true;
         FastConnectable = true;
       };
@@ -104,14 +115,23 @@
     LC_TELEPHONE = "uk_UA.UTF-8";
     LC_TIME = "uk_UA.UTF-8";
   };
-
   services.xserver.enable = false;
   services.tor.enable = true;
+
+  services.resolved = {
+    enable = true;
+    fallbackDns = [
+      "1.1.1.1"
+      "8.8.8.8"
+    ];
+  };
+  networking.networkmanager.dns = "systemd-resolved";
   #Required by networking
   security.polkit.enable = true;
   services.gnome.gnome-keyring.enable = true;
   # Enable the KDE Plasma Desktop Environment.
   services.desktopManager.plasma6.enable = true;
+  services.displayManager.defaultSession = "niri";
   services.displayManager.sddm = {
     enable = true;
     wayland.enable = true;
@@ -125,12 +145,7 @@
       pkgs.xdg-desktop-portal-hyprland
     ];
     config = {
-      niri = {
-        default = lib.mkForce [ "gtk" ];
-        "org.freedesktop.impl.portal.Access" = [ "gtk" ];
-        "org.freedesktop.impl.portal.Notification" = [ "gtk" ];
-        "org.freedesktop.impl.portal.Secret" = [ "gnome-keyring" ];
-      };
+      # programs.niri supplies GNOME/GTK routing, including screen sharing.
       hyprland = {
         default = [
           "hyprland"
@@ -178,18 +193,6 @@
   ];
 
   services.power-profiles-daemon.enable = true;
-  #Enable flakes
-  nix.settings.experimental-features = [
-    "nix-command"
-    "flakes"
-  ];
-  nix.settings = {
-    http-connections = 50;
-    download-speed = 0; # unlimited
-  };
-  nixpkgs.config.permittedInsecurePackages = [
-    "electron-39.8.10"
-  ];
 
   # Enable CUPS to print documents.
   services.printing.enable = true;
@@ -242,6 +245,8 @@
         adblock
         spicyLyrics
       ];
+      theme = spicePkgs.themes.default;
+
     };
 
   #Install steam
@@ -253,13 +258,23 @@
     enable = true;
     defaultEditor = false;
   };
+  programs.nix-ld.enable = true;
   #docker
   virtualisation.docker.enable = true;
   programs.niri.enable = true;
   nix = {
     settings = {
+      experimental-features = [
+        "nix-command"
+        "flakes"
+      ];
       auto-optimise-store = true;
+      http-connections = 50;
+      download-speed = 0; # Unlimited; preserve the existing download settings.
     };
+    # Keep ad-hoc nix commands on the same revision as system rebuilds.
+    registry.nixpkgs.flake = inputs.nixpkgs;
+    nixPath = [ "nixpkgs=${inputs.nixpkgs}" ];
     gc = {
       automatic = true;
       dates = "weekly";
@@ -267,18 +282,7 @@
     };
   };
   environment.sessionVariables = {
-    WLR_NO_HARDWARE_CURSORS = "1";
     NIXOS_OZONE_WL = "1";
-    GBM_BACKEND = "nvidia-drm";
-    LIBVA_DRIVER_NAME = "nvidia";
-    __GLX_VENDOR_LIBRARY_NAME = "nvidia";
-    __GL_GSYNC_ALLOWED = "1";
-    __GL_VRR_ALLOWED = "1";
-    WLR_DRM_DEVICES = "/dev/dri/card1:/dev/dri/card0"; # Force NVIDIA primary
-    QML_DISABLE_DISK_CACHE = "1";
-    XDG_SESSION_TYPE = "wayland";
-    GTK_USE_PORTAL = "1";
-    XDG_CURRENT_DESKTOP = "Hyprland";
   };
   fonts.packages = with pkgs; [
     nerd-fonts.jetbrains-mono
@@ -311,5 +315,6 @@
     "100.100.100.100"
     "1.1.1.1"
   ];
+  # Installation compatibility level, not the release being upgraded to.
   system.stateVersion = "24.11";
 }

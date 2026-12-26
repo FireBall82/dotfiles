@@ -12,13 +12,16 @@
     foot
     swayimg
     pywal
-    spotify
+    # Spotify is installed by programs.spicetify.
     hyprshot
-    inputs.calc.packages.x86_64-linux.default
+    inputs.calc.packages.${pkgs.stdenv.hostPlatform.system}.default
     stable.telegram-desktop
     daggerfall-unity
     waypaper
     just
+    gum
+    nvd
+    ripgrep
     imv # image viewer
     socat
     exfatprogs
@@ -26,7 +29,7 @@
     ollama
     impala
     inputs.noctalia.packages.${pkgs.stdenv.hostPlatform.system}.default
-    inputs.quickshell.packages.${pkgs.stdenv.hostPlatform.system}.default
+    inputs.quickshell.packages.${pkgs.stdenv.hostPlatform.system}.quickshell
     zathura
     bitwarden-desktop
     libnotify
@@ -88,5 +91,22 @@
     android-tools
     iw
     dunst
+    zed-editor
+    wayvnc
+    tigervnc
+    hyprpolkitagent
+    lenovo-legion
+    jupyter
+    ultralytics
+    mediamtx
+    ffmpeg
+    lsof
+    usbutils
+    v4l-utils
+    openssl
+    deluge
+    clang-tools
+    firecracker
+    claude-code
   ];
 }

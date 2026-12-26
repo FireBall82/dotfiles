@@ -1,7 +1,6 @@
 {
-  config,
   pkgs,
-  lib,
+  palette,
   ...
 }:
 
@@ -35,7 +34,7 @@
         mode "1920x1080@120"
         scale 1.2
         transform "270"
-        position x=1920 y=0
+        position x=1080 y=0
     }
 
     output "eDP-1" {
@@ -68,9 +67,9 @@
         border {
             on
             width 1
-            active-color "#ffffff"
-            inactive-color "#505050"
-            urgent-color "#9b0000"
+            active-color "#${palette.teal}"
+            inactive-color "#${palette.deepTeal}"
+            urgent-color "#${palette.teal}"
         }
 
         shadow {
@@ -78,11 +77,11 @@
             softness 30
             spread 5
             offset x=0 y=5
-            color "#0007"
+            color "#${palette.background}99"
         }
     }
 
-    spawn-at-startup "noctalia-shell"
+    spawn-at-startup "noctalia"
 
     screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
 
@@ -111,8 +110,8 @@
         // App launchers
         Mod+Q { spawn "${pkgs.foot}/bin/foot"; }
         Mod+D { spawn "${pkgs.fuzzel}/bin/fuzzel"; }
-        Mod+E { spawn "${pkgs.foot}/bin/foot" "fish" "-c" "cat ~/.cache/wal/sequences; yazi"; }
-        Mod+B { spawn "${pkgs.firefox}/bin/firefox"; }
+        Mod+E { spawn "${pkgs.foot}/bin/foot" "fish" "-c" "yazi"; }
+        Mod+B { spawn-sh "exec /run/current-system/sw/bin/firefox"; }
 
         // Media controls
         XF86AudioRaiseVolume allow-when-locked=true { spawn-sh "${pkgs.wireplumber}/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.05+ -l 1.0"; }
@@ -260,6 +259,9 @@
         Mod+O { toggle-column-tabbed-display; }
 
         // Screenshots
+        Mod+Shift+P { spawn "hyprshot" "-m" "region"; }
+
+    Mod+P { spawn "hyprshot" "-m" "output"; }
         Print { screenshot; }
         Ctrl+Print { screenshot-screen; }
         Alt+Print { screenshot-window; }
@@ -268,7 +270,7 @@
         Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
         Mod+Shift+E { quit; }
         Ctrl+Alt+Delete { quit; }
-        Mod+Shift+P { power-off-monitors; }
+        Mod+Shift+O { power-off-monitors; }
     }
   '';
 

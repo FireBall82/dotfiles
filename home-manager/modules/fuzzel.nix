@@ -1,47 +1,38 @@
-{ config, pkgs, ... }:
+{ pkgs, palette, ... }:
 {
   home.file.".config/fuzzel/fuzzel.ini".text = ''
-                        [main]
-                        terminal = ${pkgs.foot}/bin/foot
-                        layer = overlay
+    [main]
+    terminal = ${pkgs.foot}/bin/foot
+    layer = overlay
+    font = JetBrainsMono Nerd Font:size=12:weight=bold
+    dpi-aware = no
+    icons-enabled = no
+    show-actions = no
+    anchor = right
+    x-margin = 3
+    horizontal-pad = 10
+    vertical-pad = 8
+    inner-pad = 8
+    lines = 30
+    tabs = 3
 
-                        font = JetBrainsMono Nerd Font:size=12:weight=bold
-                        dpi-aware = no
+    [colors]
+    background=${palette.background}eF
+    text=${palette.foreground}ff
+    prompt=${palette.highlight}ff
+    placeholder=${palette.highlight}ff
+    input=${palette.foreground}ff
+    match=${palette.highlight}ff
+    selection=${palette.teal}ff
+    selection-text=${palette.foreground}ff
+    counter=${palette.highlight}ff
+    border=${palette.teal}ff
 
-                        icons-enabled = no
-                        show-actions = no
+    [border]
+    width = 2
+    radius = 10
 
-                        # Layout - your settings
-                        anchor = right
-                        x-margin = 3
-                        horizontal-pad = 10
-                        vertical-pad = 8
-                        inner-pad = 8
-
-                        lines = 30
-                        tabs = 3
-
-                        # Behavior
-                        fuzzy = yes
-       [colors]
-    background=000000b3
-    text=ffffffff
-    prompt=ffffffff
-    placeholder=ffffffff
-    input=ffffffff
-
-    match=ffffffff
-    selection=ffffffff
-    selection-text=000000ff
-
-    counter=ffffffff
-    border=ffffffff
-        [border]
-                        width = 2
-                        radius = 10
-
-                        [dmenu]
-                        exit-immediately-if-empty = yes
+    [dmenu]
+    exit-immediately-if-empty = yes
   '';
-
 }

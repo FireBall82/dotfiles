@@ -1,7 +1,7 @@
 {
-  config,
   pkgs,
   lib,
+  palette,
   ...
 }:
 {
@@ -26,18 +26,30 @@
       '';
     };
     interactiveShellInit = ''
-          set fish_greeting # Disable greeting
-          # Source pywal colors
-      if test -e ~/.cache/wal/sequences
-        cat ~/.cache/wal/sequences
-      end
-      set -g fish_color_autosuggestion 808080
-       set -gx EDITOR hx
-             # Reload starship with pywal colors
+      set fish_greeting
+      set -g fish_color_autosuggestion '#${palette.highlight}'
+      set -g fish_color_comment '#${palette.muted}'
+      set -g fish_color_command '#${palette.accentBlue}'
+      set -g fish_color_param '#${palette.foreground}'
+      set -g fish_color_operator '#${palette.accentViolet}'
+      set -g fish_color_end '#${palette.accentAmber}'
+      set -g fish_color_error '#${palette.accentRose}'
+      set -g fish_color_quote '#${palette.highlight}'
+      set -g fish_color_valid_path --underline '#${palette.highlight}'
+      set -g fish_pager_color_completion '#${palette.foreground}'
+      set -g fish_pager_color_description '#${palette.accentAmber}'
+      set -g fish_pager_color_prefix --bold '#${palette.accentViolet}'
+      set -g fish_pager_color_progress '#${palette.highlight}'
+      set -g fish_pager_color_selected_background --background='#${palette.teal}'
+      set -g fish_pager_color_selected_prefix --bold '#${palette.foreground}'
+      set -g fish_pager_color_selected_completion '#${palette.foreground}'
+      set -g fish_pager_color_selected_description '#${palette.foreground}'
+      set -g fish_pager_color_selected_progress '#${palette.foreground}'
+      set -gx EDITOR hx
       if test -e ~/.cache/wal/colors-starship.toml
         set -gx STARSHIP_CONFIG ~/.cache/wal/colors-starship.toml
       end
-      echo -ne '\e[4 q'
+      printf '\e[4 q'
     '';
     plugins = [
       {

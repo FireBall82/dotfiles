@@ -1,600 +1,395 @@
-hostname := "diller"
-pkgs_file := "/etc/nixos/packages.nix"
+hostname := env("NIXOS_HOST", "diller")
+config_dir := env("NIXOS_CONFIG_DIR", "/etc/nixos")
+pkgs_file := config_dir / "packages.nix"
+py := "python3 " + quote(justfile_directory() / "scripts/nixos-manager.py")
+just := quote(just_executable()) + " --justfile " + quote(justfile())
+ollama_model := env("OLLAMA_MODEL", "llama3.2")
+export NIXOS_CONFIG_DIR := config_dir
+export NIXOS_HOST := hostname
+export NIXOS_PKGS_FILE := pkgs_file
 
-# show available commands
+# Only affects --impure evaluations of package metadata; the system build uses its own setting.
+export NIXPKGS_ALLOW_UNFREE := "1"
+
+# Monochrome Gum widgets and command output; retain bold and selection markers.
+export NO_COLOR := "1"
+
+# open the interactive command menu (just --list still lists recipes)
 default:
-    @just --list
+    #!/usr/bin/env bash
+    gum style --bold "NixOS manager"
+    action=$(gum choose --height 20 --header "Choose a command" \
+        doctor list add remove broken services logs ports wifi bluetooth \
+        rebuild try changes diff boot rollback generations up \
+        backup restore edit find run shell why gc wtf Quit) || exit 0
+    [ -z "$action" ] || [ "$action" = Quit ] && exit 0
+    exec {{ just }} "$action"
 
-# rebuild
+# switch to the current configuration
+[group('system')]
 rebuild:
-    sudo nixos-rebuild switch --flake /etc/nixos#{{ hostname }}
+    sudo nixos-rebuild switch --flake "${NIXOS_CONFIG_DIR}#${NIXOS_HOST}"
 
-# update flake inputs and rebuild
+# back up, update flake inputs and rebuild
+[group('system')]
 up:
-    nix flake update /etc/nixos
-    just rebuild
+    {{ py }} backup
+    nix flake update --flake "$NIXOS_CONFIG_DIR"
+    {{ just }} rebuild
 
-# dry run — show what would change
+# build, then list the units a switch would start, stop or restart
+[group('system')]
 diff:
-    sudo nixos-rebuild dry-activate --flake /etc/nixos#{{ hostname }}
+    sudo nixos-rebuild dry-activate --flake "${NIXOS_CONFIG_DIR}#${NIXOS_HOST}"
 
-# search nixpkgs
-search query:
-    nix search nixpkgs {{ query }} 2>/dev/null
+# activate temporarily without changing the boot default
+[group('system')]
+try:
+    {{ py }} try
 
-# add one or more packages — just add ripgrep bat
-add *pkgs:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    PKGS_FILE="{{ pkgs_file }}"
-    for pkg in {{ pkgs }}; do
-        if ! nix eval "nixpkgs#$pkg" --apply "x: x.name" &>/dev/null; then
-            echo "✗ '$pkg' not found — try: n search $pkg"
-            continue
-        fi
-        if grep -q "$pkg" "$PKGS_FILE"; then
-            echo "~ '$pkg' already in config"
-            continue
-        fi
-        tmpfile=$(mktemp)
-        sed "s|  ];|    $pkg\n  ];|" "$PKGS_FILE" > "$tmpfile"
-        sudo cp "$tmpfile" "$PKGS_FILE"
-        rm "$tmpfile"
-        echo "✓ added '$pkg'"
-    done
-    echo ""
-    just rebuild
+# build and compare package changes without activation
+[group('system')]
+changes:
+    {{ py }} changes
 
-# remove a package
-remove pkg:
-    #!/usr/bin/env bash
-    PKGS_FILE="{{ pkgs_file }}"
-    if grep -q "{{ pkg }}" "$PKGS_FILE"; then
-        tmpfile=$(mktemp)
-        sed "/{{ pkg }}/d" "$PKGS_FILE" > "$tmpfile"
-        sudo cp "$tmpfile" "$PKGS_FILE"
-        rm "$tmpfile"
-        echo "✓ removed '{{ pkg }}'"
-     else
-        echo "✗ '{{ pkg }}' not found in config"
-    fi
+# prepare the next boot without activating or rebooting
+[group('system')]
+boot:
+    {{ py }} boot
 
-# activate a local overlay for a package
-overlay pkg:
-    #!/usr/bin/env bash
-    OVERLAY_FILE="/etc/nixos/overlays/default.nix"
-    if [ ! -f "$OVERLAY_FILE" ]; then
-        sudo mkdir -p /etc/nixos/overlays
-        printf '{ ... }:\n{\n  nixpkgs.overlays = [\n  ];\n}\n' | sudo tee "$OVERLAY_FILE" > /dev/null
-    fi
-    if grep -q "{{ pkg }}" "$OVERLAY_FILE"; then
-        echo "~ overlay for '{{ pkg }}' already exists"
-        exit 0
-    fi
-    tmpfile=$(mktemp)
-    sed "s|nixpkgs.overlays = \[|nixpkgs.overlays = [\n    (final: prev: { {{ pkg }} = final.callPackage ./{{ pkg }}/default.nix {}; })|" \
-        "$OVERLAY_FILE" > "$tmpfile"
-    sudo cp "$tmpfile" "$OVERLAY_FILE"
-    rm "$tmpfile"
-    echo "✓ overlay activated for {{ pkg }}"
-    just rebuild
+# confirm and switch to the previous system generation
+[group('system')]
+rollback:
+    {{ py }} rollback
 
-# remove a local overlay
-dis-overlay pkg:
-    #!/usr/bin/env bash
-    OVERLAY_DIR="/etc/nixos/overlays/{{ pkg }}"
-    if [ -d "$OVERLAY_DIR" ]; then
-        sudo rm -rf "$OVERLAY_DIR"
-        tmpfile=$(mktemp)
-        grep -v "{{ pkg }}" /etc/nixos/overlays/default.nix > "$tmpfile"
-        sudo cp "$tmpfile" /etc/nixos/overlays/default.nix
-        rm "$tmpfile"
-        echo "✓ overlay removed for {{ pkg }}"
-        just rebuild
-    else
-        echo "✗ no overlay found for {{ pkg }}"
-    fi
-# garbage collect with space preview
-gc:
-    #!/usr/bin/env bash
-    echo ""
-    echo "  calculating space to free..."
-    BEFORE=$(nix path-info --all 2>/dev/null | xargs du -sh 2>/dev/null | tail -1 | cut -f1 || echo "?")
-    echo "  store size: $BEFORE"
-    echo ""
-    read -r -p "  nuke all old generations and collect garbage? (y/n) "
-    if [[ $REPLY == "y" ]]; then
-        sudo nix-collect-garbage -d
-        AFTER=$(nix path-info --all 2>/dev/null | xargs du -sh 2>/dev/null | tail -1 | cut -f1 || echo "?")
-        echo ""
-        echo "  before: $BEFORE"
-        echo "  after:  $AFTER"
-    else
-        echo "  cancelled"
-    fi
-    echo ""
+# pick any system generation and switch to it
+[group('system')]
 generations:
     #!/usr/bin/env bash
-    clear
-    trap 'clear' EXIT
-    GEN=$(sudo nix-env --list-generations --profile /nix/var/nix/profiles/system \
-        | fzf \
-            --height 100% \
-            --layout=reverse-list \
-            --prompt="generation > " \
-            --bind=resize:clear-screen \
-            --header="select a generation to roll back to  |  esc to quit" \
-            --info=inline)
+    set -euo pipefail
+    GEN=$(nix-env --list-generations --profile /nix/var/nix/profiles/system \
+        | gum filter --strict --height 15 --prompt="generation > " --header="select a generation to switch to  |  ctrl+c to quit") || exit 0
     [ -z "$GEN" ] && exit 0
-    NUM=$(echo "$GEN" | awk '{print $1}')
-    echo ""
-    echo "  switching to generation $NUM..."
+    NUM=$(awk '{print $1}' <<<"$GEN")
+    LINK="/nix/var/nix/profiles/system-$NUM-link"
+    [ -e "$LINK" ] || { gum style "✗ generation $NUM no longer exists"; exit 1; }
+    gum confirm "Switch the running system and boot default to generation $NUM?" || exit 0
     sudo nix-env --switch-generation "$NUM" --profile /nix/var/nix/profiles/system
-    sudo /nix/var/nix/profiles/system-$NUM-link/activate
-    echo "  ✓ switched to generation $NUM"
-    echo ""
-    read -r -p "  press enter to continue..."
-broken:
+    sudo "$LINK/bin/switch-to-configuration" switch
+    gum style "✓ switched to generation $NUM"
+
+# collect garbage, optionally keeping recent generations for rollback
+[group('system')]
+gc:
     #!/usr/bin/env bash
-    echo ""
-    echo "  scanning packages..."
-    echo ""
-    FAILED=0
-    while IFS= read -r pkg; do
-        [ -z "$pkg" ] && continue
-        # skip lines that are clearly not packages
-        echo "$pkg" | grep -qE "^(stable,|inputs\.|nixpkgs\.|environment\.|config\.|kdePackages\.)" && {
-            # handle kdePackages and inputs separately
-            echo "$pkg" | grep -qE "^kdePackages\." || continue
-        }
-        CLEAN=$(echo "$pkg" \
-            | sed 's/^stable\.//' \
-            | sed 's/^kdePackages\.//' \
-            | sed 's/^inputs\.[^ ]* //')
-        # skip anything that still has special chars — not a plain package name
-        echo "$CLEAN" | grep -qE "[=,\.\$\{]" && continue
-        if ! nix eval "nixpkgs#$CLEAN.name" --raw &>/dev/null; then
-            echo "  ✗ $pkg"
-            FAILED=$((FAILED + 1))
-        fi
-    done < <(grep -vE "^\s*#|^\s*$|\{|\}|with pkgs|systemPackages|pkgs,|inputs,|\.\.\.|allowUnfree|legacyPackages|config\.|stable," /etc/nixos/packages.nix \
-        | sed 's/^\s*//' \
-        | sed 's/\s*#.*//' \
-        | sed 's/;//' \
-        | grep -vE "^\s*$|=|,|\$")
-    echo ""
-    if [ "$FAILED" -eq 0 ]; then
-        echo "  ✓ all packages evaluate fine"
-    else
-        echo "  $FAILED failed"
-    fi
-    echo ""
+    set -euo pipefail
+    used() { df -h --output=used /nix | tail -1 | tr -d ' '; }
+    BEFORE=$(used)
+    gum style "/nix uses $BEFORE"
+    CHOICE=$(gum choose --header "Delete which system generations?" \
+        "older than 14 days (keeps recent rollbacks)" "all except the current one" "cancel") || exit 0
+    case "$CHOICE" in
+        older*) sudo nix-collect-garbage --delete-older-than 14d ;;
+        all*) sudo nix-collect-garbage -d ;;
+        *) gum style "cancelled"; exit 0 ;;
+    esac
+    # Drop boot menu entries for the generations that were just deleted.
+    sudo /run/current-system/bin/switch-to-configuration boot
+    gum style "/nix: $BEFORE before, $(used) after"
 
-# show all listening ports with service names
-ports:
-    #!/usr/bin/env bash
-    echo ""
-    printf "  %-10s %-10s %-20s %s\n" "PROTO" "PORT" "SERVICE" "ADDRESS"
-    printf "  %-10s %-10s %-20s %s\n" "-----" "----" "-------" "-------"
-    ss -tlnup 2>/dev/null | tail -n +2 | while read -r line; do
-        proto=$(echo "$line" | awk '{print $1}')
-        addr=$(echo "$line" | awk '{print $4}')
-        port=$(echo "$addr" | rev | cut -d: -f1 | rev)
-        svc=$(echo "$line" | grep -oP 'users:\(\("\K[^"]+' || echo "unknown")
-        printf "  %-10s %-10s %-20s %s\n" "$proto" "$port" "$svc" "$addr"
-    done
-    echo ""
-
-# interactive service manager
-services:
-    #!/usr/bin/env bash
-    clear
-    trap 'clear' EXIT
-    while true; do
-        SVC=$(systemctl list-units --type=service --all --no-pager --no-legend \
-            | awk '{print $1, $2, $3, $4}' \
-            | sed 's/●//g' \
-            | sed 's/\xe2\x97\x8f//g' \
-            | grep -v "^\s*$" \
-            | fzf \
-                --height 100% \
-                --layout=reverse-list \
-                --prompt="service > " \
-                --bind=resize:clear-screen \
-                --bind="esc:abort" \
-                --header="select a service  |  esc to quit" \
-                --info=inline)
-        [ -z "$SVC" ] && exit 0
-        NAME=$(echo "$SVC" | awk '{print $1}' | tr -d '●')
-
-        while true; do
-            clear
-            result=$(printf "status\nstart\nstop\nrestart\nlogs\nlogs (follow)\n← back" \
-                | fzf \
-                    --height 30% \
-                    --layout=reverse-list \
-                    --prompt="$NAME > " \
-                    --expect=esc \
-                    --bind=resize:clear-screen \
-                    --info=inline)
-            key=$(echo "$result" | head -1)
-            action=$(echo "$result" | tail -1)
-            [ "$key" = "esc" ] || [ "$action" = "← back" ] && break
-            [ -z "$action" ] && continue
-            case "$action" in
-                "status")
-                    clear
-                    systemctl status "$NAME" | less -R
-                    ;;
-                "start")
-                    clear
-                    sudo systemctl start "$NAME" && echo "  ✓ started $NAME"
-                    read -r -p "  press enter to continue..."
-                    ;;
-                "stop")
-                    clear
-                    sudo systemctl stop "$NAME" && echo "  ✓ stopped $NAME"
-                    read -r -p "  press enter to continue..."
-                    ;;
-                "restart")
-                    clear
-                    sudo systemctl restart "$NAME" && echo "  ✓ restarted $NAME"
-                    read -r -p "  press enter to continue..."
-                    ;;
-                "logs")
-                    clear
-                    journalctl -u "$NAME" --no-pager | less -R
-                    ;;
-                "logs (follow)")
-                    clear
-                    echo "  press ctrl+c to stop following"
-                    echo ""
-                    journalctl -u "$NAME" -f
-                    ;;
-            esac
-        done
-    done
-# tail logs for any service
-logs:
-    #!/usr/bin/env bash
-    clear
-    trap 'clear' EXIT
-    SVC=$(systemctl list-units --type=service --all --no-pager --no-legend \
-    | sed 's/●//g' \
-    | grep -v "^\s*$" \
-    | column -t \
-    | fzf \
-        --height 100% \
-        --layout=reverse-list \
-        --prompt="service > " \
-        --bind=resize:clear-screen \
-        --bind="esc:abort" \
-        --header="select a service  |  esc to quit" \
-        --info=inline)
-        [ -z "$SVC" ] && exit 0
-    NAME=$(echo "$SVC" | tr -d '●')
-    clear
-    echo "  tailing $NAME — ctrl+c to exit"
-    echo ""
-    journalctl -u "$NAME" -f
-
-    # explain last nixos-rebuild error in plain english
-
+# ask a local model to explain why the configuration fails to build
+[group('system')]
 wtf:
     #!/usr/bin/env bash
-    echo ""
-    echo "  grabbing last build error..."
-    ERROR=$(sudo nixos-rebuild switch --flake /etc/nixos#{{ hostname }} 2>&1 | tail -50)
-    if [ -z "$ERROR" ]; then
-        echo "  no recent error found"
+    set -uo pipefail
+    command -v ollama >/dev/null || { gum style "✗ ollama is not installed"; exit 1; }
+    gum style "checking configuration for build errors..."
+    if ERROR=$(nixos-rebuild dry-build --flake "${NIXOS_CONFIG_DIR}#${NIXOS_HOST}" 2>&1); then
+        gum style "configuration builds; no error to explain"
         exit 0
     fi
-    echo "  asking ollama..."
-    echo ""
-    ollama run llama3.2 "explain this error to me in terms quick efficent and dont suggest follow up help$ERROR"
-    echo ""
-# interactive package browser
+    ERROR=$(tail -50 <<<"$ERROR")
+    printf '%s\n\n' "$ERROR"
+    gum style "asking ollama ({{ ollama_model }})..."
+    PROMPT=$(printf 'Explain this NixOS build error briefly and say how to fix it. Do not offer follow-up help.\n\n%s' "$ERROR")
+    ollama run {{ quote(ollama_model) }} "$PROMPT"
 
+# search the configuration's locked nixpkgs
+[group('packages')]
+[positional-arguments]
+search query:
+    nix search --inputs-from "$NIXOS_CONFIG_DIR" nixpkgs "$1" 2>/dev/null || gum style "✗ no packages match '$1'"
+
+# add packages and rebuild — just add ripgrep stable.vlc
+[group('packages')]
+[positional-arguments]
+add *pkgs:
+    {{ py }} add "$@"
+
+# remove packages and rebuild (no arguments opens a picker)
+[group('packages')]
+[positional-arguments]
+remove *pkgs:
+    {{ py }} remove "$@"
+
+# check that every package in packages.nix still evaluates
+[group('packages')]
+broken:
+    {{ py }} broken
+
+# copy a package's nixpkgs source to overlays/<pkg> for local edits, then rebuild
+[group('packages')]
+[positional-arguments]
+overlay pkg:
+    {{ py }} overlay "$1"
+
+# delete overlays/<pkg> and rebuild with the nixpkgs version
+[group('packages')]
+[positional-arguments]
+dis-overlay pkg:
+    {{ py }} unoverlay "$1"
+
+# interactive package browser
+[group('packages')]
 list:
     #!/usr/bin/env bash
     clear
     trap 'clear' EXIT
-
+    pause() { gum input --placeholder "Press Enter to continue…" >/dev/null || true; }
+    note() { clear; echo ""; gum style "  $*"; }
+    py() { {{ py }} "$@"; }
+    meta() { nix eval --impure --inputs-from "$NIXOS_CONFIG_DIR" --raw "$REF.$1" 2>/dev/null; }
+    store_path() {
+        local out
+        out=$(meta outPath) && [ -e "$out" ] && printf '%s' "$out"
+    }
     while true; do
-        PKG=$(grep -vE "^\s*#|^\s*$|^\s*\{|^\s*\}|^\s*\]|with pkgs|systemPackages|pkgs,|inputs,|\.\.\.|nixpkgs\.|stable,$" packages.nix \
-            | sed 's/^\s*//' \
-            | sed 's/\s*#.*//' \
-            | sed 's/;//' \
-            | grep -vE "^\s*$" \
-            | fzf \
-                --height 100% \
-                --layout=reverse-list \
-                --prompt="search: " \
-                --info=inline \
-                --bind=resize:clear-screen \
-                --header="select a package  |  esc to quit")
-
+        PKG=$(py packages | gum filter --strict --height 15 --prompt="search: " --header="select a package  |  ctrl+c to quit") || exit 0
         [ -z "$PKG" ] && exit 0
-
-        CLEAN=$(echo "$PKG" \
-            | sed 's/^stable\.//' \
-            | sed 's/^kdePackages\.//' \
-            | sed 's/^inputs\.[^ ]* //')
-
+        ATTR=${PKG#stable.}
+        ATTR=${ATTR#pkgs.}
+        REF=$(py ref "$PKG" 2>/dev/null) || REF=""
         while true; do
             clear
-
-            # check if overlay exists to show correct option
-            OVERLAY_EXISTS=false
-            [ -f "/etc/nixos/overlays/default.nix" ] && \
-            grep -q "$CLEAN" /etc/nixos/overlays/default.nix 2>/dev/null && \
-            OVERLAY_EXISTS=true
-            if [ "$OVERLAY_EXISTS" = true ]; then
-                OVERLAY_OPTION="dis-overlay"
-            else
-                OVERLAY_OPTION="overlay"
-            fi
-
-            result=$(printf "describe\nopen in yazi\nshow deps\nreverse deps\ncopy to clipboard\ncopy store path\nopen homepage\nedit build.nix\ncheck update\nbenchmark\ntoggle unfree\npin version\n$OVERLAY_OPTION\n← back to packages" \
-                | fzf \
-                    --height 40% \
-                    --layout=reverse-list \
-                    --prompt="$PKG > " \
-                    --bind=resize:clear-screen \
-                    --expect=esc \
-                    --info=inline)
-
-            key=$(echo "$result" | head -1)
-            action=$(echo "$result" | tail -1)
-
-            [ "$key" = "esc" ] || [ "$action" = "← back to packages" ] && break
-            [ -z "$action" ] && continue
-
+            if [ -d "$NIXOS_CONFIG_DIR/overlays/$PKG" ]; then OVERLAY="remove overlay"; else OVERLAY="overlay (copy source)"; fi
+            if py pins | cut -f1 | grep -qxF -- "$PKG"; then PIN="unpin"; else PIN="pin version"; fi
+            action=$(printf '%s\n' "describe" "open in yazi" "show deps" "reverse deps" "copy name" \
+                "copy store path" "open homepage" "edit build.nix" "check update" "benchmark" \
+                "find in config" "$PIN" "$OVERLAY" "remove from config" "← back to packages" \
+                | gum choose --height 16 --header="$PKG") || break
+            [ -z "$action" ] || [ "$action" = "← back to packages" ] && break
+            case "$action" in
+                "copy name" | "find in config" | "remove from config") ;;
+                *) if [ -z "$REF" ]; then note "✗ '$PKG' is not a plain nixpkgs package"; pause; continue; fi ;;
+            esac
             case "$action" in
                 "describe")
-                    clear
-                    echo ""
-                    nix eval "nixpkgs#$CLEAN.meta.description" --raw 2>/dev/null || echo "  no description found"
-                    echo ""
-                    read -r -p "  press enter to continue..."
+                    note "$(meta meta.description || echo "no description found")"
+                    pause
                     ;;
-
                 "open in yazi")
-                    STORE=$(nix path-info "nixpkgs#$CLEAN" 2>/dev/null)
-                    if [ -n "$STORE" ]; then
-                        yazi "$STORE"
-                    else
+                    if STORE=$(store_path); then yazi "$STORE"; else note "✗ $PKG is not in the store (not built yet?)"; pause; fi
+                    ;;
+                "show deps" | "reverse deps")
+                    if STORE=$(store_path); then
+                        if [ "$action" = "show deps" ]; then flag=--references; else flag=--referrers; fi
                         clear
-                        echo ""
-                        echo "  ✗ couldn't resolve store path"
-                        read -r -p "  press enter to continue..."
-                    fi
-                    ;;
-
-                "show deps")
-                    clear
-                    nix-store --query --references \
-                        "$(nix path-info "nixpkgs#$CLEAN" 2>/dev/null)" 2>/dev/null \
-                        | grep -oP '(?<=/nix/store/)[a-z0-9]+-\K[a-zA-Z][^/]+' \
-                        | sort -u \
-                        | fzf \
-                            --height 100% \
-                            --layout=reverse-list \
-                            --prompt="deps of $PKG > " \
-                            --bind=resize:clear-screen \
-                            --header="esc to go back"
-                    ;;
-
-                "copy to clipboard")
-                    echo -n "$PKG" | wl-copy
-                    clear
-                    echo ""
-                    echo "  ✓ copied '$PKG' to clipboard"
-                    echo ""
-                    read -r -p "  press enter to continue..."
-                    ;;
-
-                "open homepage")
-                    clear
-                    echo ""
-                    echo "  finding homepage..."
-                    URL=$(nix eval "nixpkgs#$CLEAN.meta.homepage" --raw 2>/dev/null)
-                    if [ -n "$URL" ]; then
-                        echo "  opening $URL"
-                        xdg-open "$URL" 2>/dev/null &
+                        nix-store --query "$flag" "$STORE" \
+                            | sed -E 's|^/nix/store/[a-z0-9]{32}-||' \
+                            | sort -u \
+                            | gum filter --strict --height 15 --prompt="$action of $PKG > " --header="ctrl+c to go back" || true
                     else
-                        echo "  ✗ no homepage found for $CLEAN"
-                        read -r -p "  press enter to continue..."
+                        note "✗ $PKG is not in the store (not built yet?)"; pause
                     fi
                     ;;
-
+                "copy name")
+                    printf '%s' "$PKG" | wl-copy && note "✓ copied '$PKG'"
+                    pause
+                    ;;
+                "copy store path")
+                    if STORE=$(store_path); then printf '%s' "$STORE" | wl-copy && note "✓ copied $STORE"; else note "✗ $PKG is not in the store"; fi
+                    pause
+                    ;;
+                "open homepage")
+                    URL=$(meta meta.homepage) || URL=""
+                    if [ -n "$URL" ]; then
+                        note "opening $URL"
+                        xdg-open "$URL" >/dev/null 2>&1 &
+                        sleep 1
+                    else
+                        note "✗ no homepage found for $PKG"; pause
+                    fi
+                    ;;
                 "edit build.nix")
                     clear
-                    echo ""
-                    echo "  finding package file..."
-                    POSITION=$(nix eval "nixpkgs#$CLEAN.meta.position" --raw 2>/dev/null)
-                    if [ -n "$POSITION" ]; then
-                        FILE=$(echo "$POSITION" | cut -d: -f1)
-                        LINE=$(echo "$POSITION" | cut -d: -f2)
-                        REL=$(echo "$FILE" | sed 's|/nix/store/[^/]*/||')
-                        OVERLAY_DIR="/etc/nixos/overlays/$CLEAN"
-                        OVERLAY_FILE="$OVERLAY_DIR/default.nix"
-                        if [ ! -f "$OVERLAY_FILE" ]; then
-                            echo "  fetching from nixpkgs..."
-                            sudo mkdir -p "$OVERLAY_DIR"
-                            curl -s "https://raw.githubusercontent.com/NixOS/nixpkgs/nixos-unstable/$REL" \
-                                | sudo tee "$OVERLAY_FILE" > /dev/null
-                            sudo chmod 644 "$OVERLAY_FILE"
-                            sudo chown "$USER:users" "$OVERLAY_FILE"
-                            echo "  ✓ saved to overlays/$CLEAN/default.nix"
-                        else
-                            echo "  ~ using existing overlay file"
-                        fi
-                        hx +"$LINE" "$OVERLAY_FILE"
-                    else
-                        echo "  ✗ couldn't find source for $CLEAN"
-                        read -r -p "  press enter to continue..."
-                    fi
+                    py edit-overlay "$PKG"
+                    pause
                     ;;
-
                 "check update")
+                    note "fetching versions..."
+                    CURRENT=$(meta version || echo unknown)
+                    LATEST=$(nix eval --impure --raw "github:NixOS/nixpkgs/nixos-unstable#$ATTR.version" 2>/dev/null || echo unknown)
+                    note "package  : $PKG"
+                    gum style "  current  : $CURRENT" "  unstable : $LATEST"
+                    if [ "$CURRENT" = unknown ] || [ "$LATEST" = unknown ]; then gum style "  ✗ couldn't resolve both versions"
+                    elif [ "$CURRENT" = "$LATEST" ]; then gum style "  ✓ up to date"
+                    else gum style "  ↑ unstable differs (just up to update)"; fi
+                    pause
+                    ;;
+                "benchmark")
                     clear
-                    echo ""
-                    echo "  fetching current version..."
-                    CURRENT=$(nix eval "nixpkgs#$CLEAN.version" --raw 2>/dev/null || echo "unknown")
-                    echo "  fetching latest unstable..."
-                    LATEST=$(nix eval "github:NixOS/nixpkgs/nixos-unstable#$CLEAN.version" --raw 2>/dev/null || echo "unknown")
-                    clear
-                    echo ""
-                    echo "  package  :  $PKG"
-                    echo "  current  :  $CURRENT"
-                    echo "  unstable :  $LATEST"
-                    echo ""
-                    if [ "$CURRENT" = "unknown" ]; then
-                        echo "  ✗ couldn't resolve — may use stable. or inputs. prefix"
-                    elif [ "$CURRENT" = "$LATEST" ]; then
-                        echo "  ✓ up to date"
+                    if STORE=$(store_path) && [ -d "$STORE/bin" ]; then
+                        BIN=$(ls "$STORE/bin" | gum filter --strict --height 15 --prompt="pick binary > " --header="select binary to benchmark") || BIN=""
+                        if [ -n "$BIN" ]; then
+                            hyperfine --warmup 3 "$STORE/bin/$BIN --version" \
+                                || hyperfine --warmup 3 "$STORE/bin/$BIN --help" \
+                                || gum style "  ✗ couldn't benchmark — binary may need arguments"
+                        fi
                     else
-                        echo "  ↑ update available"
+                        gum style "  ✗ no binaries in the store for $PKG"
                     fi
-                    echo ""
-                    read -r -p "  press enter to continue..."
+                    pause
                     ;;
-
-                "overlay")
-                    just overlay "$CLEAN"
-                    read -r -p "  press enter to continue..."
+                "find in config")
+                    py find "$ATTR"
                     ;;
-
-                "dis-overlay")
+                "pin version")
+                    clear; py pin "$PKG"; pause
+                    ;;
+                "unpin")
+                    clear; py unpin "$PKG"; pause
+                    ;;
+                "overlay (copy source)")
+                    clear; py overlay "$PKG"; pause
+                    ;;
+                "remove overlay")
                     clear
-                    echo ""
-                    sudo rm -rf "/etc/nixos/overlays/$CLEAN"
-                    tmpfile=$(mktemp)
-                    grep -v "$CLEAN" /etc/nixos/overlays/default.nix > "$tmpfile"
-                    sudo cp "$tmpfile" /etc/nixos/overlays/default.nix
-                    rm "$tmpfile"
-                    echo "  ✓ overlay removed for $CLEAN"
-                    echo ""
-                    read -r -p "  rebuild now? (y/n) "
-                    [[ $REPLY == "y" ]] && just rebuild
+                    gum confirm "Delete overlays/$PKG and rebuild?" && py unoverlay "$PKG"
+                    pause
                     ;;
-                    "copy store path")
-    clear
-    echo ""
-    echo "  resolving store path..."
-    STORE=$(nix path-info "nixpkgs#$CLEAN" 2>/dev/null)
-    if [ -n "$STORE" ]; then
-        echo -n "$STORE" | wl-copy
-        echo "  ✓ copied $STORE"
-    else
-        echo "  ✗ couldn't resolve store path"
-    fi
-    echo ""
-    read -r -p "  press enter to continue..."
-    ;;
-
-    "reverse deps")
-    clear
-    echo ""
-    echo "  finding what depends on $CLEAN..."
-    STORE=$(nix path-info "nixpkgs#$CLEAN" 2>/dev/null)
-    if [ -n "$STORE" ]; then
-        nix-store --query --referrers "$STORE" 2>/dev/null \
-            | grep -oP '(?<=/nix/store/)[a-z0-9]+-\K[a-zA-Z][^/]+' \
-            | sort -u \
-            | fzf \
-                --height 100% \
-                --layout=reverse-list \
-                --prompt="dependents of $PKG > " \
-                --bind=resize:clear-screen \
-                --header="esc to go back"
-    else
-        echo "  ✗ couldn't resolve store path"
-        read -r -p "  press enter to continue..."
-    fi
-    ;;
-
-    "open config")
-    clear
-    echo ""
-    # search your nixos config for any mention of this package
-    MATCHES=$(grep -rn "$CLEAN" /etc/nixos/ \
-        --include="*.nix" \
-        --exclude-dir=overlays \
-        2>/dev/null \
-        | grep -v "packages.nix" \
-        | fzf \
-            --height 100% \
-            --layout=reverse-list \
-            --prompt="config refs to $PKG > " \
-            --bind=resize:clear-screen \
-            --header="select a line to jump to  |  esc to go back")
-    if [ -n "$MATCHES" ]; then
-        FILE=$(echo "$MATCHES" | cut -d: -f1)
-        LINE=$(echo "$MATCHES" | cut -d: -f2)
-        hx +"$LINE" "$FILE"
-    fi
-    ;;
-
-    "pin version")
-    clear
-    echo ""
-    echo "  resolving current version..."
-    VERSION=$(nix eval "nixpkgs#$CLEAN.version" --raw 2>/dev/null)
-    if [ -z "$VERSION" ]; then
-        echo "  ✗ couldn't resolve version for $CLEAN"
-        read -r -p "  press enter to continue..."
-        continue
-    fi
-    OVERLAY_DIR="/etc/nixos/overlays/$CLEAN"
-    OVERLAY_FILE="$OVERLAY_DIR/default.nix"
-    PIN_FILE="/etc/nixos/overlays/pins.nix"
-    # create pins file if it doesn't exist
-    if [ ! -f "$PIN_FILE" ]; then
-        printf '{ pkgs, ... }:\n{\n  nixpkgs.overlays = [\n    (final: prev: {\n    })\n  ];\n}\n' \
-            | sudo tee "$PIN_FILE" > /dev/null
-    fi
-    if grep -q "$CLEAN" "$PIN_FILE"; then
-        echo "  ~ $CLEAN already pinned"
-    else
-        tmpfile=$(mktemp)
-        sed "s|    (final: prev: {|    (final: prev: {\n      $CLEAN = prev.$CLEAN.overrideAttrs (_: { version = \"$VERSION\"; });|" \
-            "$PIN_FILE" > "$tmpfile"
-        sudo cp "$tmpfile" "$PIN_FILE"
-        rm "$tmpfile"
-        echo "  ✓ pinned $CLEAN to $VERSION"
-        just rebuild
-    fi
-    echo ""
-    read -r -p "  press enter to continue..."
-    ;;
-
-    "benchmark")
-    clear
-    echo ""
-    # find the binary name — usually same as package name
-    STORE=$(nix path-info "nixpkgs#$CLEAN" 2>/dev/null)
-    if [ -n "$STORE" ]; then
-        BIN=$(ls "$STORE/bin/" 2>/dev/null | fzf \
-            --height 40% \
-            --layout=reverse-list \
-            --prompt="pick binary > " \
-            --bind=resize:clear-screen \
-            --header="select binary to benchmark")
-        if [ -n "$BIN" ]; then
-            echo "  benchmarking $BIN..."
-            echo ""
-            hyperfine "$STORE/bin/$BIN --version" 2>/dev/null \
-                || hyperfine "$STORE/bin/$BIN --help" 2>/dev/null \
-                || echo "  ✗ couldn't benchmark — binary may need arguments"
-        fi
-    else
-        echo "  ✗ couldn't resolve store path"
-    fi
-    echo ""
-    read -r -p "  press enter to continue..."
-    ;;
+                "remove from config")
+                    clear
+                    if gum confirm "Remove $PKG from packages.nix and rebuild?" && py remove "$PKG"; then
+                        pause
+                        break
+                    fi
+                    pause
+                    ;;
             esac
         done
     done
+
+# check tools, services, storage, networking, and DNS
+[group('tools')]
+doctor:
+    {{ py }} doctor
+
+# show listening TCP/UDP ports and the processes that own them
+[group('tools')]
+ports:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # sudo lets ss name processes owned by root and other users.
+    sudo ss -tulnpH | awk '
+        BEGIN { printf "%-6s %-7s %-20s %s\n", "PROTO", "PORT", "PROCESS", "ADDRESS" }
+        {
+            n = split($5, parts, ":"); port = parts[n]
+            proc = "unknown"
+            if (match($0, /users:\(\("[^"]+"/)) proc = substr($0, RSTART + 9, RLENGTH - 10)
+            printf "%-6s %-7s %-20s %s\n", $1, port, proc, $5
+        }'
+
+# interactive service manager
+[group('tools')]
+services:
+    #!/usr/bin/env bash
+    clear
+    trap 'clear' EXIT
+    pause() { gum input --placeholder "Press Enter to continue…" >/dev/null || true; }
+    while true; do
+        SVC=$(systemctl list-units --type=service --all --no-pager --no-legend --plain \
+            | awk '{print $1, $2, $3, $4}' \
+            | gum filter --strict --height 15 --prompt="service > " --header="select a service  |  ctrl+c to quit") || exit 0
+        [ -z "$SVC" ] && exit 0
+        NAME=${SVC%% *}
+        while true; do
+            clear
+            action=$(printf '%s\n' status start stop restart logs "logs (follow)" "← back" \
+                | gum choose --height 10 --header="$NAME") || break
+            [ -z "$action" ] || [ "$action" = "← back" ] && break
+            clear
+            case "$action" in
+                status) systemctl status "$NAME" | gum pager ;;
+                start | stop | restart)
+                    sudo systemctl "$action" "$NAME" && gum style "  ✓ $action: $NAME"
+                    pause
+                    ;;
+                logs) journalctl -u "$NAME" --no-pager | gum pager ;;
+                "logs (follow)")
+                    gum style "  press ctrl+c to stop following"
+                    journalctl -u "$NAME" -f || true
+                    ;;
+            esac
+        done
+    done
+
+# follow the logs of a service
+[group('tools')]
+logs:
+    #!/usr/bin/env bash
+    SVC=$(systemctl list-units --type=service --all --no-pager --no-legend --plain \
+        | awk '{print $1, $2, $3, $4}' \
+        | gum filter --strict --height 15 --prompt="service > " --header="select a service  |  ctrl+c to quit") || exit 0
+    [ -z "$SVC" ] && exit 0
+    NAME=${SVC%% *}
+    gum style "tailing $NAME — ctrl+c to exit"
+    exec journalctl -u "$NAME" -f
+
+# save a dated snapshot of the configuration directory
+[group('config')]
+backup:
+    {{ py }} backup
+
+# preview and restore selected files from a backup
+[group('config')]
+restore:
+    {{ py }} restore
+
+# choose and edit a configuration file after taking a backup
+[group('config')]
+edit:
+    {{ py }} edit
+
+# find literal text and open a matching configuration line
+[group('config')]
+[positional-arguments]
+find query="":
+    {{ py }} find "$@"
+
+# run a temporary package, forwarding any remaining arguments
+[group('tools')]
+[positional-arguments]
+run package="" *args:
+    {{ py }} run "$@"
+
+# open a temporary shell containing the requested packages
+[group('tools')]
+[positional-arguments]
+shell *packages:
+    {{ py }} shell "$@"
+
+# explain why a package belongs to the running system closure
+[group('tools')]
+[positional-arguments]
+why query="":
+    {{ py }} why "$@"
+
+# manage Wi-Fi connections and radio power
+[group('tools')]
+wifi:
+    {{ py }} wifi
+
+# manage Bluetooth discovery, pairing, connections, and power
+[group('tools')]
+bluetooth:
+    {{ py }} bluetooth

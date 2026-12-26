@@ -1,10 +1,10 @@
-{ config, pkgs, ... }:
+{ pkgs, palette, ... }:
 {
   programs.helix = {
     enable = true;
     defaultEditor = true;
     settings = {
-      theme = "amberwood_transparent";
+      theme = "palette_forest";
       editor = {
         line-number = "relative";
         cursorline = true;
@@ -67,10 +67,14 @@
       language-server.just-lsp = {
         command = "${pkgs.just-lsp}/bin/just-lsp";
       };
+      language-server.clangd = {
+        command = "${pkgs.clang-tools}/bin/clangd";
+      };
       language = [
         {
           name = "nix";
           auto-format = true;
+          language-servers = [ "nil" ];
           formatter.command = "${pkgs.nixfmt}/bin/nixfmt";
         }
         {
@@ -109,9 +113,75 @@
       ];
     };
     themes = {
-      amberwood_transparent = {
-        "inherits" = "amberwood";
-        "ui.background" = { };
+      palette_forest = {
+        palette = {
+          background = "#${palette.background}";
+          surface = "#${palette.surface}";
+          deep-teal = "#${palette.deepTeal}";
+          teal = "#${palette.teal}";
+          highlight = "#${palette.highlight}";
+          foreground = "#${palette.foreground}";
+          muted = "#${palette.muted}";
+          accent-blue = "#${palette.accentBlue}";
+          accent-amber = "#${palette.accentAmber}";
+          accent-violet = "#${palette.accentViolet}";
+          accent-rose = "#${palette.accentRose}";
+        };
+        "ui.background" = {
+          fg = "foreground";
+          bg = "background";
+        };
+        "ui.text" = "foreground";
+        "ui.cursor" = {
+          fg = "foreground";
+          bg = "teal";
+        };
+        "ui.cursor.primary" = {
+          fg = "foreground";
+          bg = "teal";
+        };
+        "ui.selection" = {
+          bg = "teal";
+        };
+        "ui.statusline" = {
+          fg = "foreground";
+          bg = "surface";
+        };
+        "ui.statusline.insert" = {
+          fg = "foreground";
+          bg = "teal";
+        };
+        "ui.statusline.select" = {
+          fg = "foreground";
+          bg = "teal";
+        };
+        "ui.linenr" = "muted";
+        "ui.linenr.selected" = {
+          fg = "foreground";
+          bg = "background";
+        };
+        "ui.menu" = {
+          fg = "foreground";
+          bg = "surface";
+        };
+        "ui.menu.selected" = {
+          fg = "foreground";
+          bg = "teal";
+        };
+        "ui.window" = {
+          fg = "deep-teal";
+        };
+        "comment" = "muted";
+        "keyword" = "accent-violet";
+        "function" = "accent-blue";
+        "string" = "highlight";
+        "type" = "accent-amber";
+        "variable" = "foreground";
+        "constant" = "accent-amber";
+        "operator" = "accent-violet";
+        "attribute" = "accent-blue";
+        "constructor" = "accent-amber";
+        "diagnostic.error" = "accent-rose";
       };
     };
   };

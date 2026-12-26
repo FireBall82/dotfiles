@@ -1,10 +1,13 @@
 {
-  description = "flake";
+  description = "Diller's NixOS workstation";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    stable.url = "github:NixOS/nixpkgs/nixos-25.05";
-    spicetify-nix.url = "github:Gerg-L/spicetify-nix";
+    stable.url = "github:NixOS/nixpkgs/nixos-26.05";
+    spicetify-nix = {
+      url = "github:Gerg-L/spicetify-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     quickshell = {
       url = "git+https://git.outfoxxed.me/outfoxxed/quickshell";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -17,45 +20,35 @@
       url = "path:/home/diller/Documents/rust_calc/calc";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
   };
 
   outputs =
     {
+      self,
       nixpkgs,
       stable,
-      spicetify-nix,
-      quickshell,
-      noctalia,
-      calc,
       ...
     }@inputs:
+    let
+      system = "x86_64-linux";
+    in
     {
       nixosConfigurations.diller = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
-
         modules = [
           ./configuration.nix
+          { nixpkgs.hostPlatform = system; }
         ];
-
         specialArgs = {
+          inherit inputs;
           stable = import stable {
-            system = "x86_64-linux";
+            inherit system;
             config.allowUnfree = true;
-          };
-          home-manager = {
-            useGlobalPkgs = true;
-            useUserPackages = true;
-            users.diller = ./home.nix;
-          };
-          inputs = {
-            inherit
-              spicetify-nix
-              quickshell
-              noctalia
-              calc
-              ;
           };
         };
       };
+
+      formatter.${system} = nixpkgs.legacyPackages.${system}.nixfmt;
+      checks.${system}.nixos = self.nixosConfigurations.diller.config.system.build.toplevel;
     };
 }

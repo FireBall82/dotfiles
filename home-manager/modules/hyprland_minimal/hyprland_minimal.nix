@@ -33,7 +33,8 @@
         exec-once = systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP
         exec-once = dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP=Hyprland
         exec-once = /run/current-system/sw/libexec/polkit-gnome-authentication-agent-1
-        exec-once = sleep 2 && qs -p .config/quickshell/shell.qml 
+        exec-once = sleep 2 && qs -p .config/quickshell/shell.qml
+        exec-once = systemctl --user start hyprpolkitagent 
     exec-once = dunst
         env = QT_QPA_PLATFORMTHEME,qt5ct
         env = QT_QPA_PLATFORM,wayland;xcb
@@ -163,7 +164,7 @@
        }
 
        wallpaper {
-           monitor = HDMI-A-5
+           monitor = HDMI-A-1
            path = /home/diller/Pictures/Wallpapers/0-dot-hands.jpg
                      fit_mode = cover
        }
